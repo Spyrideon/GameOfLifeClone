@@ -10,11 +10,15 @@
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 GLFWwindow* init();
 
-constexpr int WINDOW_WIDTH = 1500;
-constexpr int WINDOW_HEIGHT = 1500;
+constexpr int WINDOW_WIDTH = 1000;
+constexpr int WINDOW_HEIGHT = 1000;
 // for now grid width/height is a 10th of window width/height
-constexpr int GRID_WIDTH = 150;
-constexpr int GRID_HEIGHT = 150;
+constexpr int GRID_WIDTH = 100;
+constexpr int GRID_HEIGHT = 100;
+
+enum class DrawMode {
+    ADD, REMOVE
+};
 
 int main() {
 
@@ -51,15 +55,64 @@ int main() {
 
     CellGrid cell_grid(GRID_WIDTH, GRID_HEIGHT);
 
+    double lastUpdateTime = glfwGetTime();
+    const double updateInterval = 1.0 / 10.0;
+
+
+    bool is_paused = false;
+    bool space_was_pressed = false;
+    auto draw_mode = DrawMode::ADD;
     // Render loop
     while (!glfwWindowShouldClose(window)) {
+
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
             glfwSetWindowShouldClose(window, true);
+
+        bool space_is_pressed = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+        if (space_is_pressed && !space_was_pressed)
+            is_paused = !is_paused;
+        space_was_pressed = space_is_pressed;
+
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+            draw_mode = DrawMode::ADD;
+        }
+        if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
+            draw_mode = DrawMode::REMOVE;
+        }
+
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+            double x_coord, y_coord;
+            glfwGetCursorPos(window, &x_coord, &y_coord);
+            int win_width, win_height;
+            glfwGetWindowSize(window, &win_width, &win_height);
+
+            const bool cursor_in_window =   x_coord >= 0 && x_coord < win_width &&
+                                            y_coord >= 0 && y_coord < win_height;
+            if (cursor_in_window) {
+                const int cell_x = static_cast<int>(x_coord / win_width  * GRID_WIDTH);
+                const int cell_y = static_cast<int>(y_coord / win_height * GRID_HEIGHT);
+
+                if   (draw_mode == DrawMode::ADD)
+                    cell_grid.addCell(cell_x, cell_y);
+                else
+                    cell_grid.removeCell(cell_x, cell_y);
+            }
+        }
+
 
         glClearColor(0.1f, 0.15f, 0.2f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        cell_grid.update();
+        double currentTime = glfwGetTime();
+        double elapsed = currentTime - lastUpdateTime;
+
+
+        if (!is_paused) {
+            if (elapsed >= updateInterval) {
+                cell_grid.update();
+                lastUpdateTime = currentTime;
+            }
+        }
         cell_grid.uploadTexToGPU();
 
         shader.use();
@@ -90,7 +143,7 @@ GLFWwindow* init() {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
     // Create window
-    GLFWwindow* window = glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "OpenGL Window", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Game of Life", nullptr, nullptr);
     if (!window) {
         std::cerr << "Failed to create GLFW window\n";
         glfwTerminate();
@@ -105,6 +158,11 @@ GLFWwindow* init() {
         glfwTerminate();
         return nullptr;
     }
+
+    int fb_width, fb_height;
+    glfwGetFramebufferSize(window, &fb_width, &fb_height);
+    std::cout << fb_width << "x" << fb_height << "\n";
+
     return window;
 }
 void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
