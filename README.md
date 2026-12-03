@@ -4,7 +4,7 @@ Yet another Game of Life clone, because the internet clearly didn't have enough 
 
 Written in C++ with OpenGL 3.3 Core, mostly as an excuse to learn OpenGL and watch little squares live, die and occasionally form a glider.
 
-<!-- [GameOfLife-Screenshot.PNG]() -->
+<img width="1001" height="258" alt="GameOfLife-Screenshot" src="https://github.com/user-attachments/assets/0d279409-5adf-4c94-8050-f937dfe10a57" />
 
 ## What's this about?
 
