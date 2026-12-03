@@ -1,13 +1,16 @@
 #include <glad/glad.h>      // MUST be before glfw
 #include <GLFW/glfw3.h>
+#include <cmath>
 #include <iostream>
 #include <vector>
 
+#include "Camera.h"
 #include "CellGrid.h"
 #include "Shader.h"
 
 
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
+void scroll_callback(GLFWwindow* window, double x_offset, double y_offset);
 GLFWwindow* init();
 
 constexpr int WINDOW_WIDTH = 1000;
@@ -26,12 +29,15 @@ int main() {
     if (!window) return -1;
 
     const Shader shader("../src/shader/vertex.shader", "../src/shader/fragment.shader");
+    // the quad lives in world space: 1 unit = 1 cell, y points down (row 0 at the top)
+    constexpr auto GW = static_cast<float>(GRID_WIDTH);
+    constexpr auto GH = static_cast<float>(GRID_HEIGHT);
     constexpr float vertices[] = {
-        1.0f, 1.0f,         1.0f, 0.0f,
-        -1.0f, 1.0f,        0.0f, 0.0f,
-        -1.0f, -1.0f,       0.0f, 1.0f,
-        1.0f, -1.0f,        1.0f, 1.0f
-    };  // vertex points    // texture coords
+        GW,   0.0f,         1.0f, 0.0f,
+        0.0f, 0.0f,         0.0f, 0.0f,
+        0.0f, GH,           0.0f, 1.0f,
+        GW,   GH,           1.0f, 1.0f
+    };  // world position   // texture coords
     constexpr unsigned int indices[] = {
         0, 1, 2,
         0, 3, 2
@@ -54,6 +60,21 @@ int main() {
     glBindVertexArray(0); // good practice
 
     CellGrid cell_grid(GRID_WIDTH, GRID_HEIGHT);
+
+    Camera camera;
+    {
+        int win_width, win_height;
+        glfwGetWindowSize(window, &win_width, &win_height);
+        camera.setViewportSize(win_width, win_height);
+        camera.fit(0.0, 0.0, GRID_WIDTH, GRID_HEIGHT);
+    }
+    glfwSetWindowUserPointer(window, &camera);
+    glfwSetScrollCallback(window, scroll_callback);
+
+    const int view_proj_loc = glGetUniformLocation(shader.ID, "uViewProj");
+
+    bool is_dragging = false;
+    double drag_last_x = 0.0, drag_last_y = 0.0;
 
     double lastUpdateTime = glfwGetTime();
     const double updateInterval = 1.0 / 10.0;
@@ -80,22 +101,47 @@ int main() {
             draw_mode = DrawMode::REMOVE;
         }
 
-        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
-            double x_coord, y_coord;
-            glfwGetCursorPos(window, &x_coord, &y_coord);
-            int win_width, win_height;
-            glfwGetWindowSize(window, &win_width, &win_height);
+        int win_width, win_height;
+        glfwGetWindowSize(window, &win_width, &win_height);
+        camera.setViewportSize(win_width, win_height);
 
+        // F: reset the view to show the whole grid
+        if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS)
+            camera.fit(0.0, 0.0, GRID_WIDTH, GRID_HEIGHT);
+
+        double x_coord, y_coord;
+        glfwGetCursorPos(window, &x_coord, &y_coord);
+
+        // pan: drag with right or middle mouse button
+        const bool pan_button_down =
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT)  == GLFW_PRESS ||
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+        if (pan_button_down) {
+            if (is_dragging)
+                camera.pan(x_coord - drag_last_x, y_coord - drag_last_y);
+            drag_last_x = x_coord;
+            drag_last_y = y_coord;
+        }
+        is_dragging = pan_button_down;
+
+        // draw: left mouse button, cursor goes through the camera into cell coordinates
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
             const bool cursor_in_window =   x_coord >= 0 && x_coord < win_width &&
                                             y_coord >= 0 && y_coord < win_height;
             if (cursor_in_window) {
-                const int cell_x = static_cast<int>(x_coord / win_width  * GRID_WIDTH);
-                const int cell_y = static_cast<int>(y_coord / win_height * GRID_HEIGHT);
+                const Vec2 world = camera.screenToWorld(x_coord, y_coord);
+                const int cell_x = static_cast<int>(std::floor(world.x));
+                const int cell_y = static_cast<int>(std::floor(world.y));
 
-                if   (draw_mode == DrawMode::ADD)
-                    cell_grid.addCell(cell_x, cell_y);
-                else
-                    cell_grid.removeCell(cell_x, cell_y);
+                // the view can now show space outside the grid -> ignore clicks there
+                const bool cell_in_grid = cell_x >= 0 && cell_x < GRID_WIDTH &&
+                                          cell_y >= 0 && cell_y < GRID_HEIGHT;
+                if (cell_in_grid) {
+                    if   (draw_mode == DrawMode::ADD)
+                        cell_grid.addCell(cell_x, cell_y);
+                    else
+                        cell_grid.removeCell(cell_x, cell_y);
+                }
             }
         }
 
@@ -116,6 +162,9 @@ int main() {
         cell_grid.uploadTexToGPU();
 
         shader.use();
+        float view_proj[16];
+        camera.viewProjection(view_proj);
+        glUniformMatrix4fv(view_proj_loc, 1, GL_FALSE, view_proj);
         glBindVertexArray(VAO);
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
 
@@ -167,4 +216,14 @@ GLFWwindow* init() {
 }
 void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
     glViewport(0, 0, width, height);
+}
+
+// mouse wheel: zoom towards the cursor
+void scroll_callback(GLFWwindow* window, double /*x_offset*/, double y_offset) {
+    auto* camera = static_cast<Camera*>(glfwGetWindowUserPointer(window));
+    if (!camera) return;
+
+    double x_coord, y_coord;
+    glfwGetCursorPos(window, &x_coord, &y_coord);
+    camera->zoomAt(std::pow(1.15, y_offset), x_coord, y_coord);
 }

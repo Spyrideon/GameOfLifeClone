@@ -24,7 +24,9 @@ add_executable(${PROJECT_NAME} src/main.cpp
         src/Shader.cpp
         src/Shader.h
         src/CellGrid.h
-        src/CellGrid.cpp)
+        src/CellGrid.cpp
+        src/Camera.h
+        src/Camera.cpp)
 
 # glad and glfw targets provide their own include paths
 target_link_libraries(${PROJECT_NAME} PRIVATE
